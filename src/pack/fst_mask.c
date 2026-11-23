@@ -467,9 +467,17 @@ int32_t expand_load(uint32_t* restrict dst, uint32_t *mask, uint32_t* restrict s
 static int32_t micro  = 0, small  = 0, large  = 0, xlarge  = 0, arb  = 0 ;
 static int32_t micro_ = 0, small_ = 0, large_ = 0, xlarge_ = 0 ;
 static int32_t token_no = 0 ;
+static int32_t rle_1[34] ;
 
 // #define DEBUG_STATS(CODE)  CODE
 #define DEBUG_STATS(CODE)
+
+void rle1_stats(char *msg){
+  fprintf(stderr, "%s : counts = ", msg) ;
+  for(int i=0 ; i<16 ; i++) fprintf(stderr, "%d ", rle_1[i]) ;
+  fprintf(stderr, "\n") ;
+  for(int i=0 ; i<32 ; i++) rle_1[i] = 0 ;
+}
 
 void rle_stats(char *msg){
   if(token_no == 0) return ;
@@ -700,7 +708,7 @@ int32_t fst_rle4_encode(uint8_t * restrict mask, int32_t n, bitstream * restrict
 }
 
 static int iter = 1 ;
-
+#if 0
 int32_t rle1_count(mask_stream *s, uint32_t mode){
   uint32_t totbits = 0 ;
   mode = mode ? 0xFFFFFFFF : 0 ;
@@ -749,11 +757,12 @@ static uint32_t fst_rle1_put(uint32_t count, bitstream * restrict stream){
   STREAM_PUT_NBITS(*stream, token2, bits) ;
   return bits*2 ;
 }
-
+#endif
 // encode a mask array, run length of 1 bit elements
 int32_t fst_rle1_encode(uint32_t * restrict mask, int32_t n, bitstream * restrict stream){
   int32_t nmask = n ;
-  uint32_t totbits = 0, count = 1, avail = 0, token, putbits = 1 ; ;
+  int32_t last = (n & 31) ? (n & 31) : 32 ;   // number of valid bits in last token
+  uint32_t totbits = 0, count = 1, avail = 0, token, putbits = 0, bits = 0 ;
   n = (n + (8 * sizeof(int32_t)) - 1) / (8 * sizeof(int32_t)) ;
   uint32_t *limit = mask + n, *out = mask ;
   uint32_t target = mask[0] & 1 ;
@@ -762,6 +771,7 @@ int32_t fst_rle1_encode(uint32_t * restrict mask, int32_t n, bitstream * restric
 // TODO : make sure the count never exceeds nmask
 iter = 0 ;
   while(count > 0){
+iter++ ;
     count = 0 ;
     while(1){
       if(avail == 0){
@@ -769,7 +779,7 @@ iter = 0 ;
         token = *out ;
         out++ ;
         // TODO : for last mask word there may be less than 32 bits available
-        avail = 32 ;
+        avail = (out == limit) ? last : 32 ;
       }
       target = token ^ mode ;
       uint32_t count0 = (target == 0) ? avail : __builtin_ctz(target) ;
@@ -778,15 +788,26 @@ iter = 0 ;
       count += count0 ;
       if(count0 == 0 || avail > 0) break ;
     }
-//     count = rle1_count(&mstream, target) ;
     totbits += count ;
-    if(count > 0) putbits += fst_rle1_put(count, stream) ;
-iter++ ;
+    if(count > 0){
+      bits = 32 - __builtin_clz((count+1)/2) ;
+      uint32_t token1 = ( ~(0xFFFFFFFF << (bits-1)) ) << 1 ;
+      uint32_t offset = ~(0xFFFFFFFF << bits) ;
+      uint32_t token2 = count - offset ;
+      uint32_t token3 = (token1 << bits) | token2 ;
+      STREAM_PUT_NBITS(*stream, token1, bits) ;
+      STREAM_PUT_NBITS(*stream, token2, bits) ;
+      putbits += (bits * 2) ;
+// if(iter > 185) fprintf(stderr, "[%d]=%d(%d) ", iter, bits, count) ;
+rle_1[bits]++ ;
+    }
 // fprintf(stderr,"fst_rle1_encode[%2d] : mode = %8.8x, count = %3d, totbits = %d\n", iter, mode, count, totbits) ;
 //     target = target ^ 1 ;      // invert target bit
     mode = mode ^ 0xFFFFFFFF ;    // invert target
   }
-fprintf(stderr,"fst_rle1_encode : putbits = %d\n", putbits) ;
+// fprintf(stderr,"\n");
+// fprintf(stderr,"fst_rle1_encode : putbits = %d, iter = %d\n", putbits, iter) ;
+// rle1_stats("rle1_encode") ;
   return totbits ;
 }
 
@@ -898,7 +919,7 @@ DEBUG_STATS(token_no++ ;)
 
 // decode RLE stream (8 bit elements)
 // mask     [OUT] : decoded mask array
-// nmax      [IN] : max number of mask bytes
+// nmax      [IN] : max number of decoded mask bits
 // stream [INOUT] : bit stream representing RLE encoded mask array
 // return number of bytes decoded (-1 in case of error)
 int32_t fst_rle8_decode(uint8_t * restrict mask, int32_t nmax, bitstream * restrict stream){
@@ -963,25 +984,55 @@ fail:
 
 // decode RLE stream (1 bit elements)
 int32_t fst_rle1_decode(uint32_t * restrict mask, int32_t nbits, bitstream * restrict stream){
-  int32_t totbits = 0, maskbits = 0 ;
-  uint32_t mode ;
+  int32_t getbits = 1, maskbits = 0, used = 0 ;
+  uint64_t accum = 0, insert64 = 0, token64 ;
+  uint32_t mode, bits2 = 0 ;
   STREAM_GET_NBITS(*stream, mode, 1) ;
-fprintf(stderr, "available = %d, first bit = %d\n", nbits, mode) ;
-  while(totbits < nbits){
+  insert64 = mode ? (~insert64) : insert64 ;
+// fprintf(stderr, "fst_rle1_decode : available = %d, first bit = %d, insert64 = %16.16lx\n", nbits, mode, insert64) ;
+iter = 0 ;
+  while(getbits < nbits){
     uint32_t tbits, token, token1, token2 ;
     STREAM_PEEK_NBITS(*stream, token, 32) ;
     tbits = __builtin_clz(~token) + 1 ;
+rle_1[tbits]++ ;
     STREAM_GET_NBITS(*stream, token1, tbits) ;
     STREAM_GET_NBITS(*stream, token2, tbits) ;
     uint32_t offset = ~(0xFFFFFFFF << tbits) ;
     token2 += offset ;
-    totbits += (2 * tbits) ;
+bits2 = token2 ;
+    getbits += (2 * tbits) ;
     maskbits += token2 ;
-    // TODO: inject into mask
-fprintf(stderr, "bits = %2d, count = %3d, mode = %d\n", tbits*2, token2, mode) ;
+// fprintf(stderr, "bits = %2d, count = %3d, mode = %d, insert = %16.16lx, used = %d\n", tbits, token2, mode, token64, used) ;
+    if(insert64 == 0){
+      while(token2 > 32){    // insert 32 x 0 bits
+        if(used > 32){ mask[0] = accum ; used -= 32 ; accum >>= 32 ; mask++ ; }
+        token2 -= 32 ;
+        used += 32 ;
+      }
+    }else{
+      token64 = insert64 >> 32 ;
+      while(token2 > 32){    // insert 32 x 1 bits
+        if(used > 32){ mask[0] = accum ; used -= 32 ; accum >>= 32 ; mask++ ; }
+        accum = accum | (token64 << used) ;
+        token2 -= 32 ;
+        used += 32 ;
+      }
+    }
+    if(used > 32){ mask[0] = accum ; used -= 32 ; accum >>= 32 ; mask++ ; }
+    token64 = ((insert64 >> (64-token2)) << used ) ;
+    accum |= token64 ;
+    used += token2 ;
     mode ^= 1 ;
+    insert64 = (~insert64) ;
+iter++ ;
+// if(iter > 185) fprintf(stderr, "[%d]=%d(%d) ", iter, tbits, bits2) ;
   }
-
+  if(used > 32){ mask[0] = accum ; used -= 32 ; accum >>= 32 ; mask++ ; }
+  if(used > 0) mask[0] = accum ;
+// fprintf(stderr, "\n");
+// fprintf(stderr, "fst_rle1_decode : getbits = %d, iter = %d\, used = %d\n", getbits, iter, used);
+// rle1_stats("rle1_decode") ;
   return maskbits ;
 }
 

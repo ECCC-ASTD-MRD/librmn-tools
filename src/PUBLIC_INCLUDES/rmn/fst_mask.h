@@ -77,6 +77,7 @@ int32_t fst_rle4_decode(uint8_t  * restrict mask, int32_t nmax, bitstream * rest
 int32_t fst_rle1_decode(uint32_t * restrict mask, int32_t nmax, bitstream * restrict stream);
 
 void rle_stats(char *msg);
+void rle1_stats(char *msg);
 
 typedef struct{
   uint32_t *first ;
