@@ -58,13 +58,16 @@ typedef struct{
 }rle_token ;
 
 rle_token set_rle8_token(uint8_t byte, uint32_t count);
-rle_token set_rle4_token(uint8_t byte, uint32_t count);
 int32_t put_rle8_count(uint8_t byte, uint32_t count, bitstream *stream);
+
+rle_token set_rle4_token(uint8_t byte, uint32_t count);
 int32_t put_rle4_count(uint8_t byte, uint32_t count, bitstream *stream);
-// properly terminate an RLE stream with a special token (count == 0, byte == 0x00)
-#define RLE_END 0x00
-#define TERMINATE_RLE8_STREAM(S) put_rle8_count(RLE_END, 0, S)
-#define TERMINATE_RLE4_STREAM(S) put_rle4_count(RLE_END, 0, S)
+
+// properly terminate an RLE8 or RLE4 stream with a special token (count == 0, byte == 0)
+#define RLE8_END 0x00
+#define RLE4_END 0x0
+#define TERMINATE_RLE8_STREAM(S) put_rle8_count(RLE8_END, 0, S)
+#define TERMINATE_RLE4_STREAM(S) put_rle4_count(RLE4_END, 0, S)
 
 rle_token get_rle8_token(bitstream *stream);
 rle_token get_rle4_token(bitstream *stream);
@@ -107,15 +110,18 @@ typedef union{
 #define INVERT_MASK   1024
 #define COMPUTE_MASK   512
 #define MASK_EQ          1
-#define MASK_GT          2
-#define MASK_GE          3
-#define MASK_LT          4
-#define MASK_LE          5
+// #define MASK_GT          2
+// #define MASK_GE          3
+// #define MASK_LT          4
+// #define MASK_LE          5
+
+// build a mask according to the relationship between s[i] and value
+int32_t mask32_eq(uint32_t * restrict m, uint32_t * restrict s, uint32_t value, int n, int opt);
 
 // compress/expand using a mask
-int32_t mask32_eq(uint32_t * restrict m, uint32_t * restrict s, uint32_t value, int n, int opt);
 int32_t compress_store(uint32_t * restrict dst, uint32_t * mask, uint32_t * restrict src, int n);
 int32_t expand_load(uint32_t * restrict dst, uint32_t * mask, uint32_t * restrict src, uint32_t value, int n);
+
 // print a bit mask
 void print_mask32(FILE *f, char *header, uint32_t *m, int n);
 void print_mask32_2D(FILE *f, char *header, uint32_t *m, int ni, int nj);

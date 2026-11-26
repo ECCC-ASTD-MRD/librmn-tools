@@ -294,7 +294,7 @@ int main(int argc, char **argv){
         fprintf(stderr, "test_rle1 (after encode) : available in stream = %ld bits, rcount = %d\n", navail, rcount) ;
         STREAM_REWIND(stream, 1) ;
         memset(restored, 0, sizeof(restored));
-        rcount = fst_rle1_decode((void *)restored,  navail , &stream) ;
+        rcount = fst_rle1_decode((void *)restored,  navail+32 , &stream) ;   // navail+32 is deliberately too large
         rle1_stats("decoding stats1 :") ;
         navail = StreamAvailableBits(&stream) ;
         fprintf(stderr, "test_rle1 (after decode) : available in stream = %ld bits, rcount = %d\n", navail, rcount) ;
@@ -305,14 +305,24 @@ int main(int argc, char **argv){
             fprintf(stderr, "i = %d, expected %8.8x, got %8.8x\n", i, mask[i], restored[i]) ;
           }
         }
-        fprintf(stderr, "test_rle4 (after decode) : %d errors\n", errors) ;
+        fprintf(stderr, "test_rle1 (after decode) : %d errors\n", errors) ;
 
         STREAM_REWIND(stream, 1) ; STREAM_REWRITE(stream, 1) ;
         TIME_LOOP_EZ(100, NINJ, fst_rle1_encode((void *)mask, NINJ, &stream) ; STREAM_REWRITE(stream, 1) ; ) ;
         fprintf(stderr, "fst_rle1_encode : %s\n",timer_msg);
         fst_rle1_encode((void *)mask, NINJ, &stream) ;
-        TIME_LOOP_EZ(100, NINJ, STREAM_REWIND(stream, 1) ; fst_rle1_decode((void *)restored,  sizeof(restored), &stream) ;) ;
+        navail = StreamAvailableBits(&stream) ;
+        TIME_LOOP_EZ(100, NINJ, STREAM_REWIND(stream, 1) ; fst_rle1_decode((void *)restored, navail, &stream) ;) ;
         fprintf(stderr, "fst_rle1_decode : %s\n",timer_msg);
+
+        errors = 0 ;
+        for(int i=0 ; i< (NINJ+31)/32 ; i++){
+          if(mask[i] != restored[i]) errors++ ;
+          if(errors == 1){
+            fprintf(stderr, "i = %d, expected %8.8x, got %8.8x\n", i, mask[i], restored[i]) ;
+          }
+        }
+        fprintf(stderr, "test_rle1 (after timing) : %d errors\n", errors) ;
 
         break ;
       }
@@ -326,7 +336,7 @@ int main(int argc, char **argv){
           0x00000001
         } ;
         uint32_t maskr[] = { 0, 0, 0, 0, 0 } ;
-        for(int i=0 ; i<sizeof(mask)/sizeof(mask[0]) ; i++) { fprintf(stderr, "%8.8x ", mask[i]) ; } ; fprintf(stderr, "\n") ;
+        for(uint32_t i=0 ; i<sizeof(mask)/sizeof(mask[0]) ; i++) { fprintf(stderr, "%8.8x ", mask[i]) ; } ; fprintf(stderr, "\n") ;
         bitstream stream = NULL_BITSTREAM ;
         InitStream(&stream, NULL, NINJ, BIT_FULL_INIT|BIT_INSERT|BIT_XTRACT|SET_BIG_ENDIAN) ;
         totbits = fst_rle1_encode(mask, sizeof(mask)*8-30, &stream) ;
@@ -336,10 +346,10 @@ int main(int argc, char **argv){
 
         totbits = fst_rle1_decode(maskr, navail-1, &stream) ;
         fprintf(stderr, "decode mask bits = %d\n", totbits) ;
-        for(int i=0 ; i<sizeof(mask)/sizeof(mask[0]) ; i++) { fprintf(stderr, "%8.8x ", maskr[i]) ; } ; fprintf(stderr, "\n") ;
+        for(uint32_t i=0 ; i<sizeof(mask)/sizeof(mask[0]) ; i++) { fprintf(stderr, "%8.8x ", maskr[i]) ; } ; fprintf(stderr, "\n") ;
         fprintf(stderr, "\n") ;
 
-        for(int i=0 ; i<sizeof(mask)/sizeof(mask[0]) ; i++) { mask[i] ^= 0xFFFFFFFFu ; } ;
+        for(uint32_t i=0 ; i<sizeof(mask)/sizeof(mask[0]) ; i++) { mask[i] ^= 0xFFFFFFFFu ; } ;
 //         totbits = fst_rle1_encode(mask, sizeof(mask)*8, &stream) ;
         break ;
       }

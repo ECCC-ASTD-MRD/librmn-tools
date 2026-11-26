@@ -464,13 +464,14 @@ int32_t expand_load(uint32_t* restrict dst, uint32_t *mask, uint32_t* restrict s
 
 // ======================================= RLE encoders =======================================
 
+// #define DEBUG_STATS(CODE)  CODE
+#define DEBUG_STATS(CODE)
+
+// the following static vars are only used/updated for analysis purposes
 static int32_t micro  = 0, small  = 0, large  = 0, xlarge  = 0, arb  = 0 ;
 static int32_t micro_ = 0, small_ = 0, large_ = 0, xlarge_ = 0 ;
 static int32_t token_no = 0 ;
 static int32_t rle_1[34] ;
-
-// #define DEBUG_STATS(CODE)  CODE
-#define DEBUG_STATS(CODE)
 
 void rle1_stats(char *msg){
   fprintf(stderr, "%s : counts = ", msg) ;
@@ -507,7 +508,7 @@ DEBUG_STATS(arb++ ;)
     goto end ;
   }
 // codes 000000000b or 011111111 will never be returned (used for special functions)
-// 1010b or 1011b would be the returned code
+// 1010b or 1011b would be the returned code (0 or 1 repeated once)
   if(count < RLE_SMALL_OFFSET){           //  4 bit micro RLE count (1 - 2)
     r.code = ((byte == 0) ? RLE_MICRO_0 : RLE_MICRO_1) + (count - RLE_MICRO_OFFSET) ;
     r.bits = 4 ;
@@ -542,8 +543,8 @@ static rle_token _set_rle4_token_(uint8_t byte, uint32_t count){
 DEBUG_STATS(arb++ ;)
     goto end ;
   }
-// codes 000000000b or 011111111 will never be returned (used for special functions)
-// 1010b or 1011b would be the returned code
+// codes 00000b or 01111 will never be returned (used for special functions)
+// 1010b or 1011b would be the returned code (0 or 1 repeated once)
   if(count < RLE_SMALL_OFFSET){           //  4 bit micro RLE count (1 - 2)
     r.code = ((byte == 0) ? RLE_MICRO_0 : RLE_MICRO_1) + (count - RLE_MICRO_OFFSET) ;
     r.bits = 4 ;
@@ -707,113 +708,91 @@ int32_t fst_rle4_encode(uint8_t * restrict mask, int32_t n, bitstream * restrict
   return totbits ;
 }
 
-static int iter = 1 ;
 #if 0
-int32_t rle1_count(mask_stream *s, uint32_t mode){
-  uint32_t totbits = 0 ;
-  mode = mode ? 0xFFFFFFFF : 0 ;
-// fprintf(stderr,"[rle1_count %2d] < mode = %8.8x ", iter, mode);
-  while(1){
-    if(s->avail == 0){
-      if(s->out >= s->limit) break ;   // end of mask stream
-      s->token = *(s->out) ;
-      (s->out)++ ;
-      s->avail = 32 ;
-    }
-    uint32_t target = s->token ^ mode ;
-    uint32_t count = (target == 0) ? s->avail : __builtin_ctz(target) ;
-// fprintf(stderr,"%d ", count);
-    s->avail = s->avail - count ;
-    s->token >>= count ;
-    totbits += count ;
-    if(count == 0 || s->avail > 0) break ;
-  }
-end:
-// fprintf(stderr,">[%d]\n", totbits);
-  return totbits ;
-}
-
 static void printBits(size_t const size, void const * const ptr)
 {
   uint32_t *b = (uint32_t*) ptr;
   uint32_t c = *b ;
   for (int i = size-1; i >= 0; i--)  fprintf(stderr, "%c", (c & (1 << i)) ? '1' : '0') ;
 }
-
-static uint32_t fst_rle1_put(uint32_t count, bitstream * restrict stream){
-  uint32_t bits = 32 - __builtin_clz((count+1)/2) ;
-  uint32_t token1 = ( ~(0xFFFFFFFF << (bits-1)) ) << 1 ;
-  uint32_t offset = ~(0xFFFFFFFF << bits) ;
-  uint32_t token2 = count - offset ;
-//   fprintf(stderr,"fst_rle1_put : count = %2d, bits = %2d, offset = %3d ", count, bits * 2, offset) ;
-  uint32_t token3 = (token1 << bits) | token2 ;
-//   printBits(32, &token3) ;
-//   fprintf(stderr," : ") ;
-//   printBits(bits, &token1) ;
-//   fprintf(stderr,"|") ;
-//   printBits(bits, &token2) ;
-//   fprintf(stderr,"\n") ;
-  STREAM_PUT_NBITS(*stream, token1, bits) ;
-  STREAM_PUT_NBITS(*stream, token2, bits) ;
-  return bits*2 ;
-}
 #endif
+//
+// bit stream encoding for Run Length Encoding of 1 bit sequences
+// bit stream layout :
+// B                1 bit , 0 if bit sequence to be encoded starts with 0, 1 if it starts with 1
+// BHW              8/16/24/32 bits, number of source bits encoded
+// alternated repeat counts 1s, 0s, 1s, ...  or 0s, 1s, 0s, ...  (variable number of bits for repeat counts)
+// BHW              8/16/24/32 bits, number of bits needed to encode source
+//
+// repeat count encoding :
+// 0b               (N = 1) [ 1.. 2]
+// 10bb             (N = 2) [ 3.. 6]
+// 110bbb           (N = 3) [ 7..14]
+// 1110bbbb         (N = 4) [15..30]
+// 1....10b.....b
+// <- N -><- N -> (N-1 bits set to 1, 1 bit set to 0, N bits for repeat count
+// repeat count = (2^N) - 1 + [ 0 .. (2^N) -1 ]
+//
+// NOTE : the encoding is performed in LITTLE ENDIAN fashion, the first encoded bit is the LSB of mask[0]
+//
 // encode a mask array, run length of 1 bit elements
+// mask      [IN] : mask byte array
+// n         [IN] : number of mask bits to encode
+// stream [INOUT] : bit stream to receive encoded data
+// returns the total number of bits used for encoding
 int32_t fst_rle1_encode(uint32_t * restrict mask, int32_t n, bitstream * restrict stream){
-  int32_t nmask = n ;
+  if(n <= 0) return 0 ;
+  uint32_t nmask = n ;
   int32_t last = (n & 31) ? (n & 31) : 32 ;   // number of valid bits in last token
   uint32_t totbits = 0, count = 1, avail = 0, token, putbits = 0, bits = 0 ;
-  n = (n + (8 * sizeof(int32_t)) - 1) / (8 * sizeof(int32_t)) ;
+  n = (n + (8 * sizeof(int32_t)) - 1) / (8 * sizeof(int32_t)) ;    // size of mask in 32 bit units
   uint32_t *limit = mask + n, *out = mask ;
-  uint32_t target = mask[0] & 1 ;
+  uint32_t target = mask[0] & 1 ;             // get first bit to encode (LSB of mask[0])
+  uint32_t mode = target ? 0xFFFFFFFF : 0 ;   // encoding 0s or 1s
   STREAM_PUT_NBITS(*stream, target, 1) ;
-  uint32_t mode = target ? 0xFFFFFFFF : 0 ;
-// TODO : make sure the count never exceeds nmask
-iter = 0 ;
-  while(count > 0){
-iter++ ;
+  putbits += 1 ;
+  STREAM_PUT_BHW(*stream, nmask, bits) ;
+  putbits += bits ;
+
+  while((count > 0) && (totbits < nmask)){    // make sure the total count never exceeds nmask
     count = 0 ;
     while(1){
-      if(avail == 0){
-        if(out >= limit) break ;
-        token = *out ;
-        out++ ;
-        // TODO : for last mask word there may be less than 32 bits available
-        avail = (out == limit) ? last : 32 ;
+      if(avail == 0){                         // need new source bits ?
+        if(out >= limit) break ;              // no more source data is available
+        token = *out ; out++ ;                // get next mask data
+        avail = (out == limit) ? last : 32 ;  // last mask word may have less than 32 valid bits
       }
-      target = token ^ mode ;
+      target = token ^ mode ;                 // invert if we are checking for a sequence of 1s
+      // count trailing 0s ("avail" if target is 0)
       uint32_t count0 = (target == 0) ? avail : __builtin_ctz(target) ;
-      avail -= count0 ;
-      token >>= count0 ;
-      count += count0 ;
-      if(count0 == 0 || avail > 0) break ;
+      avail -= count0 ;                       // bump down available bit count
+      token >>= count0 ;                      // get rid of counted bits
+      count += count0 ;                       // bump local count
+      if(count0 == 0 || avail > 0) break ;    // end of bit sequence
     }
-    totbits += count ;
+    totbits += count ;                        // bump counter for bits analyzed
     if(count > 0){
       bits = 32 - __builtin_clz((count+1)/2) ;
       uint32_t token1 = ( ~(0xFFFFFFFF << (bits-1)) ) << 1 ;
       uint32_t offset = ~(0xFFFFFFFF << bits) ;
       uint32_t token2 = count - offset ;
       uint32_t token3 = (token1 << bits) | token2 ;
-      STREAM_PUT_NBITS(*stream, token1, bits) ;
-      STREAM_PUT_NBITS(*stream, token2, bits) ;
-      putbits += (bits * 2) ;
-// if(iter > 185) fprintf(stderr, "[%d]=%d(%d) ", iter, bits, count) ;
-rle_1[bits]++ ;
+      STREAM_PUT_NBITS(*stream, token1, bits) ;     // insert repeat count header
+      STREAM_PUT_NBITS(*stream, token2, bits) ;     // insert count - offset
+      putbits += (bits * 2) ;                       // bump bits sent to stream counter
+DEBUG_STATS(rle_1[bits]++ ;)                        // collect stats
     }
-// fprintf(stderr,"fst_rle1_encode[%2d] : mode = %8.8x, count = %3d, totbits = %d\n", iter, mode, count, totbits) ;
-//     target = target ^ 1 ;      // invert target bit
-    mode = mode ^ 0xFFFFFFFF ;    // invert target
+    mode = ~mode ;                            // invert encoding target (0s or 1s)
   }
-// fprintf(stderr,"\n");
-// fprintf(stderr,"fst_rle1_encode : putbits = %d, iter = %d\n", putbits, iter) ;
-// rle1_stats("rle1_encode") ;
-  return totbits ;
+  // store number of bits used to encode data (will be checked by decoder)
+  STREAM_PUT_BHW(*stream, putbits, bits) ;
+  putbits += bits ;
+  return putbits ;   // total number of bits used for encoding
 }
 
 // ======================================= RLE decoders =======================================
 
-// decode a single byte repeat count
+// decode byte repeat counts
 // stream [INOUT] : bit stream containing encoded data
 // return rle_token struct
 // if an end of sequence code is detected, a count of 0 is returned
@@ -830,17 +809,17 @@ rle_token get_rle8_token(bitstream *stream){
 //     if(bits == 0xFF) bits = 0 ;        // 000000000 or 011111111 are equivalent
     r.bits = 9 ;
     r.code = r.byte = bits ;
-    r.count = (bits == RLE_END) ? 0 : 1 ;    // count is set to 0 for terminating code
+    r.count = (bits == RLE8_END) ? 0 : 1 ;    // count is set to 0 for terminating code
 DEBUG_STATS(arb++ ;)
   }else{
     r.byte = (bits & 0x4) ? 0xFF : 0x00 ;  // 11xx is a repeat count for 0xFF, 10xx is a repeat count for 0x00
     bits &= 0x7 ;
     uint32_t token = 0 ;
     switch(bits){
-      case 0b010:    // 1010b RLE_MICRO_0
-      case 0b011:    // 1011b RLE_MICRO_0
-      case 0b100:    // 1100b RLE_MICRO_1
-      case 0b101:    // 1101b RLE_MICRO_1
+      case 0b010:    // 1010b RLE_MICRO_0 (0 repeated once)
+      case 0b011:    // 1011b RLE_MICRO_0 (0 repeated twice)
+      case 0b100:    // 1100b RLE_MICRO_1 (FF repeated once)
+      case 0b101:    // 1101b RLE_MICRO_1 (FF repeated twice)
         STREAM_FAST_GET_NBITS(*stream, token, 4) ;
         r.count = 1 + (token & 1) ;
         r.bits = 4 ;
@@ -866,6 +845,10 @@ DEBUG_STATS(large++ ; large_ += r.count ;)
 end:
   return r ;
 }
+// decode nibble(4 bit) repeat counts
+// stream [INOUT] : bit stream containing encoded data
+// return rle_token struct
+// if an end of sequence code is detected, a count of 0 is returned
 rle_token get_rle4_token(bitstream *stream){
   rle_token r = (rle_token) { 0, 0, 0, 0} ;
   uint32_t bits ;
@@ -876,20 +859,20 @@ rle_token get_rle4_token(bitstream *stream){
       DEBUG_STATS( fprintf(stderr, "END marker detected\n"); )
       goto end ;
     }
-//     if(bits == 0xFF) bits = 0 ;        // 000000000 or 011111111 are equivalent
+//     if(bits == 0xF) bits = 0 ;        // 00000 or 01111 are equivalent
     r.bits = 5 ;
     r.code = r.byte = bits ;
-    r.count = (bits == RLE_END) ? 0 : 1 ;    // count is set to 0 for terminating code
+    r.count = (bits == RLE4_END) ? 0 : 1 ;    // count is set to 0 for terminating code
 DEBUG_STATS(arb++ ;)
   }else{
     r.byte = (bits & 0x4) ? 0xF : 0x0 ;    // 11xx is a repeat count for 0xF, 10xx is a repeat count for 0x0
     bits &= 0x7 ;
     uint32_t token = 0 ;
     switch(bits){
-      case 0b010:    // 1010b RLE_MICRO_0
-      case 0b011:    // 1011b RLE_MICRO_0
-      case 0b100:    // 1100b RLE_MICRO_1
-      case 0b101:    // 1101b RLE_MICRO_1
+      case 0b010:    // 1010b RLE_MICRO_0 (0 repeated once)
+      case 0b011:    // 1011b RLE_MICRO_0 (0 repeated twice)
+      case 0b100:    // 1100b RLE_MICRO_1 (F repeated once)
+      case 0b101:    // 1101b RLE_MICRO_1 (F repeated twice)
         STREAM_FAST_GET_NBITS(*stream, token, 4) ;
         r.count = 1 + (token & 1) ;
         r.bits = 4 ;
@@ -940,15 +923,17 @@ int32_t fst_rle8_decode(uint8_t * restrict mask, int32_t nmax, bitstream * restr
     code = get_rle8_token(stream) ;           // get next token
     totbits += code.bits ;
   }
-// fprintf(stderr, "fst_rle8_decode : totbits = %d, code.count = %d\n", totbits, code.count) ;
   return count ;                             // total byte count
 
 fail:
-// fprintf(stderr, "fst_rle8_decode : totbits = %d, nmax = %d, count = %d, nrep = %d\n", totbits, nmax, count, nrep) ;
   *stream = stream_save ;                    // restore stream state in case of error
   return -1 ;
 }
 // decode RLE stream (4 bit elements)
+// mask     [OUT] : decoded mask array
+// nmax      [IN] : max number of decoded mask bits
+// stream [INOUT] : bit stream representing RLE encoded mask array
+// return number of nibbles decoded (-1 in case of error)
 int32_t fst_rle4_decode(uint8_t * restrict mask, int32_t nmax, bitstream * restrict stream){
   bitstream stream_save = *stream ;          // save stream state
   int32_t count = 0, totbits = 0, nrep, low_nibble = 1 ;
@@ -961,79 +946,100 @@ int32_t fst_rle4_decode(uint8_t * restrict mask, int32_t nmax, bitstream * restr
     nrep = code.count ;                      // repeat count for this token
     count += nrep ;                          // bump total count
     if(count > nmax) goto fail ;             // error, excess count
-    for(int i=0 ; i<nrep ; i++) {            // copy byte into mask according to repeat count
+    for(int i=0 ; i<nrep ; i++) {            // copy nibble into mask according to repeat count
       if(low_nibble){
         mask[0] = code.byte & 0xF ;          // set mask value to lower nibble
       }else{
-        mask[0] |= ((code.byte & 0xF) << 4) ;       // add upper nibble to previous lower nibble
+        mask[0] |= ((code.byte & 0xF) << 4) ;  // add upper nibble to previous lower nibble
         mask++ ;
       }
-      low_nibble = 1 - low_nibble ;                      // alternate low/high nibble
+      low_nibble = 1 - low_nibble ;          // alternate low/high nibble
     }
     code = get_rle4_token(stream) ;          // get next token
     totbits += code.bits ;
   }
-// fprintf(stderr, "fst_rle4_decode : totbits = %d, code.count = %d\n", totbits, code.count) ;
-  return count ;                             // total byte count
+  return count ;                             // total nibble count
 
 fail:
-// fprintf(stderr, "fst_rle4_decode : totbits = %d, nmax = %d, count = %d, nrep = %d\n", totbits, nmax, count, nrep) ;
   *stream = stream_save ;                    // restore stream state in case of error
   return -1 ;
 }
 
+// see fst_rle1_encode for encoded stream layout
+//
 // decode RLE stream (1 bit elements)
+// mask     [OUT] : decoded mask array
+// nbits     [IN] : number of bits to decode from stream
+// stream [INOUT] : bit stream representing RLE encoded mask array
+// return number of bits stored into the mask array (negative value in case of error)
+// NOTE : storing into the mask array is done the LITTLE ENDIAN way (first bit is LSB of mask[0])
 int32_t fst_rle1_decode(uint32_t * restrict mask, int32_t nbits, bitstream * restrict stream){
-  int32_t getbits = 1, maskbits = 0, used = 0 ;
-  uint64_t accum = 0, insert64 = 0, token64 ;
-  uint32_t mode, bits2 = 0 ;
-  STREAM_GET_NBITS(*stream, mode, 1) ;
-  insert64 = mode ? (~insert64) : insert64 ;
-// fprintf(stderr, "fst_rle1_decode : available = %d, first bit = %d, insert64 = %16.16lx\n", nbits, mode, insert64) ;
-iter = 0 ;
-  while(getbits < nbits){
+  bitstream stream0 = *stream ;
+  int32_t getbits = 0 ;     // cumulative number of bits extracted from stresm
+  int32_t maskbits = 0 ;    // cumulative number of bits stored into mask
+  int32_t valid = 0 ;       // number of valid bits in accum
+  uint64_t accum = 0 ;      // temporary accumulator for mask bits
+  uint64_t insert64 ;       // all 0s or all 1s according to bit inserted
+  uint64_t token64 ;        // used for insertion
+  uint32_t mode, bits2 ;
+  STREAM_GET_NBITS(*stream, mode, 1) ;      // start with 0s or 1s ?
+  insert64 = mode ? (~0L) : 0L ;            // set all bits of insert64 to mode
+  getbits += 1 ;
+  int32_t nmask ;           // expected number of decoded mask bits
+  STREAM_GET_BHW(*stream, nmask, bits2) ;
+  getbits += bits2 ;
+
+  // while all needed bits have been extracted from stream and mask has been properly filled
+  while((getbits < nbits) && (maskbits < nmask)){
     uint32_t tbits, token, token1, token2 ;
     STREAM_PEEK_NBITS(*stream, token, 32) ;
     tbits = __builtin_clz(~token) + 1 ;
-rle_1[tbits]++ ;
+DEBUG_STATS(rle_1[tbits]++ ;) // collect statistics
     STREAM_GET_NBITS(*stream, token1, tbits) ;
     STREAM_GET_NBITS(*stream, token2, tbits) ;
     uint32_t offset = ~(0xFFFFFFFF << tbits) ;
     token2 += offset ;
-bits2 = token2 ;
     getbits += (2 * tbits) ;
     maskbits += token2 ;
-// fprintf(stderr, "bits = %2d, count = %3d, mode = %d, insert = %16.16lx, used = %d\n", tbits, token2, mode, token64, used) ;
     if(insert64 == 0){
       while(token2 > 32){    // insert 32 x 0 bits
-        if(used > 32){ mask[0] = accum ; used -= 32 ; accum >>= 32 ; mask++ ; }
+        if(valid > 32){ mask[0] = accum ; valid -= 32 ; accum >>= 32 ; mask++ ; }
         token2 -= 32 ;
-        used += 32 ;
+        valid += 32 ;
       }
     }else{
       token64 = insert64 >> 32 ;
       while(token2 > 32){    // insert 32 x 1 bits
-        if(used > 32){ mask[0] = accum ; used -= 32 ; accum >>= 32 ; mask++ ; }
-        accum = accum | (token64 << used) ;
+        if(valid > 32){ mask[0] = accum ; valid -= 32 ; accum >>= 32 ; mask++ ; }
+        accum = accum | (token64 << valid) ;
         token2 -= 32 ;
-        used += 32 ;
+        valid += 32 ;
       }
     }
-    if(used > 32){ mask[0] = accum ; used -= 32 ; accum >>= 32 ; mask++ ; }
-    token64 = ((insert64 >> (64-token2)) << used ) ;
+    if(valid > 32){ mask[0] = accum ; valid -= 32 ; accum >>= 32 ; mask++ ; }
+    token64 = ((insert64 >> (64-token2)) << valid ) ;
     accum |= token64 ;
-    used += token2 ;
-    mode ^= 1 ;
+    valid += token2 ;
     insert64 = (~insert64) ;
-iter++ ;
-// if(iter > 185) fprintf(stderr, "[%d]=%d(%d) ", iter, tbits, bits2) ;
   }
-  if(used > 32){ mask[0] = accum ; used -= 32 ; accum >>= 32 ; mask++ ; }
-  if(used > 0) mask[0] = accum ;
-// fprintf(stderr, "\n");
-// fprintf(stderr, "fst_rle1_decode : getbits = %d, iter = %d\, used = %d\n", getbits, iter, used);
-// rle1_stats("rle1_decode") ;
+  // store leftovers
+  if(valid > 32){ mask[0] = accum ; valid -= 32 ; accum >>= 32 ; mask++ ; }
+  if(valid > 0) mask[0] = accum ;
+
+// get and check number of bits used to encode data (stored at end of stream by encoder)
+  int32_t expected, bitse ;
+  STREAM_GET_BHW(*stream, expected, bitse) ;
+  if(getbits != expected){     // inconsistency detected in decoding
+    fprintf(stderr, "getbits = %d, expected = %u, bitse = %d\n", getbits, expected, bitse) ;
+    goto fail ;
+  }
+  // check that the expected number of mask bits have been decoded
+  if(maskbits != nmask) goto fail ;
   return maskbits ;
+
+fail:
+  *stream = stream0 ;      // restore stream as it was
+  return (-maskbits) ;     // return -1 * decoded bits
 }
 
 #if 0
