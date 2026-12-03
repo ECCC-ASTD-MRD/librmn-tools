@@ -34,6 +34,7 @@ set(PROJECT_C_FILES
 #   src/pred/lorenzo_c.c
   src/diag/misc_analyze.c
   src/pack/fst_pack.c
+  src/pack/masked_fields.c
   src/pack/misc_operators.c
   src/pack/misc_pack.c
 #   src/pack/move_blocks.c
@@ -127,6 +128,7 @@ set(PROJECT_H_FILES
   src/PUBLIC_INCLUDES/rmn/le_stream.h
 #   src/PUBLIC_INCLUDES/rmn/lorenzo.h
 #   src/PUBLIC_INCLUDES/rmn/lorenzo.hf
+  src/PUBLIC_INCLUDES/rmn/masked_fields.h
   src/PUBLIC_INCLUDES/rmn/mem_range.h
   src/PUBLIC_INCLUDES/rmn/misc_analyze.h
   src/PUBLIC_INCLUDES/rmn/misc_helpers.h
