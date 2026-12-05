@@ -58,9 +58,11 @@ typedef struct{
 }rle_token ;
 
 rle_token set_rle8_token(uint8_t byte, uint32_t count);
+rle_token get_rle8_token(bitstream *stream);
 int32_t put_rle8_count(uint8_t byte, uint32_t count, bitstream *stream);
 
 rle_token set_rle4_token(uint8_t byte, uint32_t count);
+rle_token get_rle4_token(bitstream *stream);
 int32_t put_rle4_count(uint8_t byte, uint32_t count, bitstream *stream);
 
 // properly terminate an RLE8 or RLE4 stream with a special token (count == 0, byte == 0)
@@ -69,14 +71,14 @@ int32_t put_rle4_count(uint8_t byte, uint32_t count, bitstream *stream);
 #define TERMINATE_RLE8_STREAM(S) put_rle8_count(RLE8_END, 0, S)
 #define TERMINATE_RLE4_STREAM(S) put_rle4_count(RLE4_END, 0, S)
 
-rle_token get_rle8_token(bitstream *stream);
-rle_token get_rle4_token(bitstream *stream);
 int32_t fst_rle8_encode(uint8_t  * restrict mask, int32_t n, bitstream * restrict stream);
 int32_t fst_rle4_encode(uint8_t  * restrict mask, int32_t n, bitstream * restrict stream);
+int32_t fst_rle2_encode(uint32_t * restrict mask, int32_t n, bitstream * restrict stream, uint32_t rtok);
 int32_t fst_rle1_encode(uint32_t * restrict mask, int32_t n, bitstream * restrict stream);
 
 int32_t fst_rle8_decode(uint8_t  * restrict mask, int32_t nmax, bitstream * restrict stream);
 int32_t fst_rle4_decode(uint8_t  * restrict mask, int32_t nmax, bitstream * restrict stream);
+int32_t fst_rle2_decode(uint32_t * restrict mask, int32_t nmax, bitstream * restrict stream);
 int32_t fst_rle1_decode(uint32_t * restrict mask, int32_t nmax, bitstream * restrict stream);
 
 void rle_stats(char *msg);

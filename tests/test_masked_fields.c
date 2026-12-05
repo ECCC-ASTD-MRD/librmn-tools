@@ -1,9 +1,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <rmn/masked_fields.h>
 #include <rmn/misc_helpers.h>
 #include <rmn/timers.h>
+
+// nullify restrict from function prototypes
+#define restrict
+#include <rmn/masked_fields.h>
 
 // print mask as n 2 bit elements, 3 positions per element
 void print_2bits(uint32_t *mask, int n){
@@ -91,8 +94,8 @@ int main(int argc, char **argv){
   TIME_LOOP_DATA ;
   uint32_t f[NINJ], g[NINJ], r[NINJ], mask[NMASK] ;
   uint32_t count ;
-  uint32_t nf[] = { (0x7FC << 20), (0x7F8 << 20), (0xFF8 << 20) } ;   // NaN, +Inf, -Inf
-
+  uint32_t nf[] = { (0x7FC << 20), (0x7F8 << 20), ((uint32_t)0xFF8 << 20) } ;   // NaN, +Inf, -Inf
+  timer_max = 1 ; timer_min = 0 ;
   int test = 0, test_1 = 0, test_n = 0, verbose = 1 ;
   if(argc > 1){ test_1 = test_n = atoi(argv[1]) ; }
   if(argc > 2){ test_n = atoi(argv[2]) ; }
