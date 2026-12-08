@@ -83,7 +83,7 @@ int main(int argc, char **argv){
         }
         fprintf(stderr, "SUCCESS\n\n");
         break ;
-      }
+      }    // case
       case 1:{
         fprintf(stderr,"===== RLE stream : write  / read back =====\n");
         navail = 0, ssize = 0 ;
@@ -162,7 +162,7 @@ int main(int argc, char **argv){
         }
         fprintf(stderr, "\nSUCCESS\n");
         break ;
-      }
+      }    // case
       case 2:{
         fprintf(stderr,"===== test mask creation =====\n");
         uint32_t demo[] = { 0x76543210, 0xfedcba98, 0x76543210 } ;
@@ -177,7 +177,7 @@ int main(int argc, char **argv){
         print_mask32(stderr, "mask 1 :", mask, sizeof(array)/sizeof(uint32_t)) ;
         fprintf(stderr, "\nSUCCESS\n");
         break ;
-      }
+      }    // case
       case 3:{
         int32_t orig[NJ][NI], packed[NINJ], restored[NJ][NI], mask[1 + NINJ/32], count, svalue = 0, expected ;
         expected = fill_array(orig, svalue) ;
@@ -204,7 +204,7 @@ int main(int argc, char **argv){
         fprintf(stderr, "expand_load        : %s\n",timer_msg);
         if(timer_min > timer_max) fprintf(stderr, "timer_min > timer_max\n") ;  // get rid of unwanted warning
         break ;
-      }
+      }    // case
       case 4:{
         int errors = 0 ;
         fprintf(stderr, "===== RLE8 test =====\n");
@@ -325,7 +325,7 @@ int main(int argc, char **argv){
         fprintf(stderr, "test_rle1 (after timing) : %d errors\n", errors) ;
 
         break ;
-      }
+      }    // case
       case 5:{
         fprintf(stderr, "===== RLE1 test =====\n");
         uint32_t totbits ;
@@ -350,38 +350,38 @@ int main(int argc, char **argv){
         fprintf(stderr, "\n") ;
 
         for(uint32_t i=0 ; i<sizeof(mask)/sizeof(mask[0]) ; i++) { mask[i] ^= 0xFFFFFFFFu ; } ;
-//         totbits = rle1_encode(mask, sizeof(mask)*8, &stream) ;
         break ;
-      }
+      }    // case
       case 6:{
         fprintf(stderr, "===== RLE2 test =====\n");
-        uint32_t totbits = 0, getbits = 0 ;
+        uint32_t totbits = 0, getbits = 0, clip = 7 ;
         uint32_t mask[4], maskr[8] ;
-        for(uint32_t i=0 ; i<sizeof(mask)/sizeof(mask[0]) ; i++) { mask[i] =  0b1110010000 ; } ;
+        for(uint32_t i=0 ; i<sizeof(mask)/sizeof(mask[0]) ; i++) { mask[i] = ~ 0b1110010000 ; } ;
         bitstream stream = NULL_BITSTREAM ;
         InitStream(&stream, NULL, sizeof(mask)*2, BIT_FULL_INIT|BIT_INSERT|BIT_XTRACT|SET_BIG_ENDIAN) ;
         fprintf(stderr, "test_rle2 (after create) : size of stream = %ld bits", STREAM_BITS_EMPTY(stream)) ;
         navail = StreamAvailableBits(&stream) ;
         fprintf(stderr, ", bits available in stream = %ld\n", navail) ;
 
-        totbits = rle2_encode(mask, sizeof(mask)*4 - 1, &stream, 0);
+        mask[3] <<= (2*clip) ; mask[3] >>= (2*clip) ;   // set last 3 pairs to 0
+        totbits = rle2_encode(mask, sizeof(mask)*4 - clip, &stream, 0b11);
         navail = StreamAvailableBits(&stream) ;
         fprintf(stderr, "totbits = %d, bits available in stream = %ld\n\n", totbits, navail) ;
 
         memset(maskr, 0, sizeof(maskr)) ;
         STREAM_REWIND(stream, 1) ;
-        getbits = rle2_decode(maskr, sizeof(mask)*4 - 1, &stream) ;
+        getbits = rle2_decode(maskr, sizeof(mask)*4, &stream) ;
         for(uint32_t i=0 ; i<4 ; i++){ fprintf(stderr, "%8.8x ", mask[i] ) ; } ; fprintf(stderr, " - MASK \n") ;
         for(uint32_t i=0 ; i<4 ; i++){ fprintf(stderr, "%8.8x ", maskr[i]) ; } ; fprintf(stderr, " - MASKR\n") ;
         navail = StreamAvailableBits(&stream) ;
         fprintf(stderr, "mask bits = %d, bits available in stream = %ld\n\n", getbits, navail) ;
 
         break ;
-      }
+      }    // case
       default:{
         fprintf(stderr, "non existent mask test %d\n", test);
         break ;
-      }
+      }    // case
     }    // switch
   }    // for
 }    // main
