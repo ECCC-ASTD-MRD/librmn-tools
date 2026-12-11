@@ -813,6 +813,7 @@ int32_t rle2_encode(void * restrict mask_, int32_t n, bitstream * restrict strea
 #if 1
         uint32_t tok = mask0 ^ tf ;                 // transform rep sequences into 0b00 sequences
         uint32_t reps = ( (tok == 0) ? valid : (__builtin_ctz(tok) >> 1) ) ;  // count trailing zeroes, divide by 2
+        reps = (i+reps > valid) ? valid-i : reps ;  // i + reps cannot exceed valid
         count += reps ;                             // bump count by number of repetitions
         i += (reps - 1) ;                           // bump loop index
         mask0 >>= (reps + reps) ;                   // remove processed bit pairs
@@ -1110,7 +1111,7 @@ int32_t rle2_decode(void * restrict mask_, int32_t npair, bitstream * restrict s
   npairs = npair ;
   npairs = (npairs > nelem) ? nelem : npairs ;
   if(nelem > npairs) goto fail ;                  // destination mask array is too small
-
+// fprintf(stderr, "rle2_decode : nelem = %d, npairs = %d\n", nelem, npairs) ;
   // while all needed bits have been extracted from stream and mask has been properly filled
   getbits = 2 + mbits ;
   maskpairs = 0 ;
@@ -1129,6 +1130,7 @@ int32_t rle2_decode(void * restrict mask_, int32_t npair, bitstream * restrict s
       uint32_t offset = ~(0xFFFFFFFF << tbits) ;
       token2 += offset ;                                    // add offset to get real repeat count
       getbits += (2 * tbits) ;                              // extracted bits
+// if(maskpairs+token2 > nmask) token2 = nmask - maskpairs ;
       maskpairs += token2 ;                                 // bump mask bits count (bit pairs)
       while(token2 >15){                                    // insert 16 bit pairs into accumulator (right to left)
         if(valid > 32){ mask[0] = accum ; valid -= 32 ; accum >>= 32 ; mask++ ; }  // room enough for 32 bits
@@ -1154,6 +1156,7 @@ int32_t rle2_decode(void * restrict mask_, int32_t npair, bitstream * restrict s
   // store leftovers
   if(valid > 32){ mask[0] = accum ; valid -= 32 ; accum >>= 32 ; mask++ ; }
   if(valid > 0) mask[0] = accum ;
+// fprintf(stderr, "rle2_decode : maskpairs = %d, npairs = %d, nmask = %d\n", maskpairs, npairs, nmask) ;
   return maskpairs ;
 
 fail:
