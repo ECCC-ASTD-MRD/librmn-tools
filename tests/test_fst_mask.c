@@ -32,6 +32,24 @@ int32_t fill_array(int32_t orig[NJ][NI], int32_t svalue){
   return expected ;
 }
 
+void fill_array_f(void *orig, int32_t n){
+  uint32_t *f = (uint32_t *)orig ;
+  for(int i=0 ; i<n ; i++){ f[i] = i ; }
+  for(int i=47 ; i<n ; i+=113){
+    f[i-11] = 0x7F800000u | 0x80000000u ; // -Inf
+    f[i-17] = 0x7F800000u ;               // +Inf
+    f[i-22] = 0x7F800000u | 0x00400000u ; // NaN
+  }
+}
+
+void fill_mask_2(void *mask_, int32_t n){
+  uint32_t *mask = (uint32_t *)mask_ ;
+  int32_t nw = (n + 15) / 16 ;    // number of 32 bit words in mask
+  for(int i=0 ; i<nw ; i++){ mask[i] = 0 ; }
+  for(int i=0 ; i<nw ; i+=3){ mask[i] = 0b01000000100000001100000000000000 ; }
+fprintf(stderr, "fill_mask_2 : n = %d, nw = %d\n", n, nw) ;
+}
+
 int main(int argc, char **argv){
   (void) (argc) ;
   (void) (argv) ;
@@ -245,6 +263,7 @@ int main(int argc, char **argv){
         rle8_encode((void *)mask, NINJ, &stream) ;
         TIME_LOOP_EZ(100, NINJ, STREAM_REWIND(stream, 1) ; rle8_decode((void *)restored,  sizeof(restored), &stream) ;) ;
         fprintf(stderr, "rle8_decode : %s\n",timer_msg);
+        fprintf(stderr, "\n") ;
 
         fprintf(stderr, "===== RLE4 test =====\n");
         STREAM_REWIND(stream, 1) ; STREAM_REWRITE(stream, 1) ;
@@ -280,6 +299,54 @@ int main(int argc, char **argv){
         rle4_encode((void *)mask, NINJ, &stream) ;
         TIME_LOOP_EZ(100, NINJ, STREAM_REWIND(stream, 1) ; rle4_decode((void *)restored,  sizeof(restored), &stream) ;) ;
         fprintf(stderr, "rle4_decode : %s\n",timer_msg);
+        fprintf(stderr, "\n") ;
+
+        fprintf(stderr, "===== RLE2 test =====\n");
+        uint32_t mask2[1 + NINJ/8], restored2[1 + NINJ/8] ;
+        int npts = NINJ ;
+        STREAM_REWIND(stream, 1) ; STREAM_REWRITE(stream, 1) ;
+        ssize = STREAM_BITS_EMPTY(stream) ;
+        fprintf(stderr, "test_rle2 (after rewrite) : size of stream = %ld bits", ssize) ;
+        navail = StreamAvailableBits(&stream) ;
+        fprintf(stderr, ", bits available in stream = %ld\n", navail) ;
+
+        fill_mask_2(mask2, 4*sizeof(mask2)) ;
+        rcount = rle2_encode(mask2, npts, &stream, 0b00);
+        navail = StreamAvailableBits(&stream) ;
+        fprintf(stderr, "test_rle2 (after encode) : available in stream = %ld bits, rcount = %d\n", navail, rcount) ;
+
+        STREAM_REWIND(stream, 1) ;
+        memset(restored2, 0, sizeof(restored));
+        rcount = rle2_decode((void *)restored2,  sizeof(restored2)*16, &stream) ;
+        navail = StreamAvailableBits(&stream) ;
+        fprintf(stderr, "test_rle2 (after decode) : available in stream = %ld bits, rcount = %d\n", navail, rcount) ;
+        errors = 0 ;
+        uint32_t bits_in_last = 2 * (npts & 15) ;
+        uint32_t lmask = ~(0xFFFFFFFFu << bits_in_last) ;
+        fprintf(stderr, "%d bits in last word mask, tmask = %8.8x\n", bits_in_last, lmask) ;
+        fprintf(stderr, "i = %d, mask2 %8.8x, restored2 %8.8x\n", npts/16, mask2[npts/16], restored2[npts/16]) ;
+        for(int i=0 ; i<npts/16 ; i++){
+          if(mask2[i] != restored2[i]){
+            errors++ ;
+            if(errors < 5) fprintf(stderr, "i = %d, expected %8.8x, got %8.8x\n", i, mask2[i], restored2[i]) ;
+          }
+        }
+        if((mask2[npts/16] & lmask) != (restored2[npts/16] & lmask)){
+          fprintf(stderr, "i = %d, expected %8.8x, got %8.8x\n", npts/16, mask2[npts/16], restored2[npts/16]) ;
+          errors++ ;
+        }
+        fprintf(stderr, "test_rle2 (after decode) : %d errors\n", errors) ;
+        if(errors > 0) exit(1) ;
+
+        TIME_LOOP_EZ(100, NINJ, rle2_encode(mask2, npts, &stream, 0b00) ; STREAM_REWRITE(stream, 1) ; ) ;
+        fprintf(stderr, "rle2_encode : %s\n",timer_msg);
+        STREAM_REWIND(stream, 1) ; STREAM_REWRITE(stream, 1) ;
+        rle2_encode(mask2, npts, &stream, 0b00) ;
+        TIME_LOOP_EZ(100, NINJ, STREAM_REWIND(stream, 1) ; rle2_decode((void *)restored2,  sizeof(restored2)*16, &stream) ;) ;
+        fprintf(stderr, "rle2_decode : %s\n",timer_msg);
+        fprintf(stderr, "\n") ;
+
+        fprintf(stderr, "\n") ;
 
         fprintf(stderr, "===== RLE1 test =====\n");
         STREAM_REWIND(stream, 1) ; STREAM_REWRITE(stream, 1) ;
@@ -323,6 +390,7 @@ int main(int argc, char **argv){
           }
         }
         fprintf(stderr, "test_rle1 (after timing) : %d errors\n", errors) ;
+        fprintf(stderr, "\n") ;
 
         break ;
       }    // case

@@ -73,12 +73,12 @@ int32_t put_rle4_count(uint8_t byte, uint32_t count, bitstream *stream);
 
 int32_t rle8_encode(uint8_t  * restrict mask, int32_t n, bitstream * restrict stream);
 int32_t rle4_encode(uint8_t  * restrict mask, int32_t n, bitstream * restrict stream);
-int32_t rle2_encode(uint32_t * restrict mask, int32_t n, bitstream * restrict stream, uint32_t rtok);
+int32_t rle2_encode(void * restrict mask, int32_t n, bitstream * restrict stream, uint32_t rtok);
 int32_t rle1_encode(uint32_t * restrict mask, int32_t n, bitstream * restrict stream);
 
 int32_t rle8_decode(uint8_t  * restrict mask, int32_t nmax, bitstream * restrict stream);
 int32_t rle4_decode(uint8_t  * restrict mask, int32_t nmax, bitstream * restrict stream);
-int32_t rle2_decode(uint32_t * restrict mask, int32_t nmax, bitstream * restrict stream);
+int32_t rle2_decode(void * restrict mask, int32_t nmax, bitstream * restrict stream);
 int32_t rle1_decode(uint32_t * restrict mask, int32_t nmax, bitstream * restrict stream);
 
 void rle_stats(char *msg);
