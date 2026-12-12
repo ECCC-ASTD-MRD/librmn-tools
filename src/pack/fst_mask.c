@@ -773,16 +773,16 @@ DEBUG_STATS(rle_1[bits]++ ;)                    // collect stats
 }
 //
 // bit stream layout for Run Length Encoding of 2 bit elements :
-// - BB       2 bit element eligible for repeat count (one of 00 01 10 11)
+// - BB       2 bit value eligible for repeat count (one of 00 01 10 11)
 // - BHW      8/16/24/32 bits, number of encoded bit pairs
 // - sequence of elements, either
-//    XX      2 bit element (other than the eligible element)
+//    XX      2 bit value (other than the eligible value)
 //   or
-//    BBr...r repeatable element followed by repeat count (see above)
+//    BBr...r repeatable value followed by repeat count (see above)
 // - BHW      8/16/24/32 bits, number of bits needed to encode source
 //
 // NOTE : the mask is expected in LITTLE ENDIAN mode (right to left)
-//        the first encoded 2 bit element will be the LSBs of mask[0] (bits 0 and 1)
+//        the first encoded 2 bit value will be the LSBs of mask[0] (bits 0 and 1)
 //        the 4 possible tokens are 00 01 10 11, only 1 of which can receive a repeat count
 //        the encoded bit stream is BIG ENDIAN (left to right encoding)
 //
@@ -790,61 +790,88 @@ DEBUG_STATS(rle_1[bits]++ ;)                    // collect stats
 // mask_     [IN] : mask byte array
 // n         [IN] : number of mask bit pairs to encode
 // stream [INOUT] : bit stream to receive encoded data
-// rrep      [IN] : element that can get a repeat count (one of 00 01 10 11)
-// returns the total number of bits used for encoding
+// rrep      [IN] : value that can get a repeat count (one of 00 01 10 11)
+// returns the total number of bits used for encoding, -1 in case of error
 int32_t rle2_encode(void * restrict mask_, int32_t n, bitstream * restrict stream, uint32_t rrep){
   uint32_t *mask = (uint32_t *)mask_ ;
-  if(n <= 0) return 0 ;                             // invalid count
+  if(n <= 0) return -1 ;                             // invalid count
   if(rrep > 3) return -1 ;                          // invalid repeat target
   (void) (stream) ;
-  uint32_t putbits, count = 0, mbits = 0 ;
+  uint32_t putbits = 0, count = 0, mbits = 0 ;
 
-  STREAM_PUT_NBITS(*stream, rrep, 2) ;              // 2 bit element eligible for repeat counts
-  putbits = 2 ;
+  STREAM_PUT_NBITS(*stream, rrep, 2) ;              // 2 bit value eligible for repeat counts
+  putbits += 2 ;                                    // update output bit counter
   STREAM_PUT_BHW(*stream, n, mbits) ;               // number of 2 bit elements
-  putbits += mbits ;
+  putbits += mbits ;                                // update output bit counter
   uint32_t t2 = rrep | (rrep << 2), t4 = t2 | (t2 << 4), t8 = t4 | (t4 << 8), tf = t8 | (t8 << 16) ;
+#define NEW_STYLE
+#if defined(NEW_STYLE)
+  n = n + n ;                                       // number of bits to encode (2 x number of bit pairs)
+  while(n > 0){
+    uint32_t mask0 = mask[0] ; mask++ ;
+    int32_t valid = (n > 32) ? 32 : n ;             // number of valid bits in mask0 (even number)
+    while(valid > 0){
+      uint32_t bitpair = (mask0 & 3) ;              // next bit pair
+      if(bitpair == rrep){                          // bit pair that can be repeated
+        uint32_t tok = mask0 ^ tf ;                 // transform sequence of rep into sequence of 0b00
+        // count trailing zeroes, force to even value, repeat count will be half of result
+        uint32_t reps = ( (tok == 0) ? valid : __builtin_ctz(tok) & (~1) ) ;    // cannot exceed valid
+        mask0 >>= reps ;                            // eliminate processed bits from mask
+        valid -= reps ;                             // update valid bits count
+        count += (reps >> 1) ;                      // update repeat count
 
+      }else{                                        // bit pair that cannot be repeated
+        if(count > 0){                              // write rrep and repeat count into stream
+          STREAM_PUT_NBITS(*stream, rrep, 2) ;
+          putbits += 2 ;                            // update output bit counter
+          uint32_t tbits = emit_count_12(count, stream) ;
+          putbits += tbits ;                        // emit repeat count, update output bit counter
+          count = 0 ;                               // reset repeat count to 0
+        }
+        mask0 >>= 2 ;
+        valid -= 2 ;
+        STREAM_PUT_NBITS(*stream, bitpair, 2) ;     // write bit pair into stream
+        putbits += 2 ;                              // update output bit counter
+      }   // (bitpair == rrep)
+    }
+    n -= 32 ;                                       // update processed mask bits counter
+#else    // new style
   while(n > 0){
     uint32_t mask0 = mask[0], valid = (n > 15) ? 16 : n ;  // number of valid 2 bit mask elements
+    mask++ ;
     for(uint32_t i=0 ; i<valid ; i++){
-      uint32_t element = (mask0 & 3) ;
-      if(element == rrep){                          // element value that can be repeated
-#if 1
+      uint32_t bitpair = (mask0 & 3) ;
+      if(bitpair == rrep){                          // bit pair value that can be repeated
         uint32_t tok = mask0 ^ tf ;                 // transform rep sequences into 0b00 sequences
-        uint32_t reps = ( (tok == 0) ? valid : (__builtin_ctz(tok) >> 1) ) ;  // count trailing zeroes, divide by 2
+        uint32_t reps = ( (tok == 0) ? (valid*2) : (__builtin_ctz(tok) >> 1) ) ;  // count trailing zeroes, divide by 2
         reps = (i+reps > valid) ? valid-i : reps ;  // i + reps cannot exceed valid
         count += reps ;                             // bump count by number of repetitions
         i += (reps - 1) ;                           // bump loop index
         mask0 >>= (reps + reps) ;                   // remove processed bit pairs
-#else
-        count++ ;
-        mask0 >>= 2 ;
-#endif
       }else{
         if(count > 0){                              // write value and repeat count into stream
           STREAM_PUT_NBITS(*stream, rrep, 2) ;
-          putbits += 2 ;
+          putbits += 2 ;                            // update output bit counter
           uint32_t tbits = emit_count_12(count, stream) ;
-          putbits += tbits ;                        // emit repeat count
-          count = 0 ;                               // reset repeat count
+          putbits += tbits ;                        // emit repeat count, update output bit counter
+          count = 0 ;                               // reset repeat count to 0
         }
         mask0 >>= 2 ;
-        STREAM_PUT_NBITS(*stream, element, 2) ;     // write element into stream
-        putbits += 2 ;
+        STREAM_PUT_NBITS(*stream, bitpair, 2) ;     // write bit pair into stream
+        putbits += 2 ;                              // update output bit counter
       }
     }
-    n -= 16 ;
-    mask++ ;
+    n -= 16 ;                                       // update processed mask bits counter
+#endif    // new style
   }
   if(count > 0){                                    // in case last token was rrep
     STREAM_PUT_NBITS(*stream, rrep, 2) ;
-    putbits += 2 ;
+    putbits += 2 ;                                  // update output bit counter
     uint32_t tbits = emit_count_12(count, stream) ;
-    putbits += tbits ;                      // emit repeat count
+    putbits += tbits ;                              // emit repeat count, update output bit counter
   }
-  STREAM_PUT_BHW(*stream, putbits, mbits) ;             // number of bits used for encoding
-  putbits += mbits ;
+  STREAM_PUT_BHW(*stream, putbits, mbits) ;         // number of bits used for encoding
+  putbits += mbits ;                                // update output bit counter
   return putbits ;
 }
 //
