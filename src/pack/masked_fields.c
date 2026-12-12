@@ -30,7 +30,6 @@ static uint32_t exp_ff_ = EXP_FF ;
 // n [IN] : dimension of s
 void *first_finite_float(void *s, int n){
   uint32_t *src = (uint32_t *) s ;
-  uint32_t *src0 = src ;
   while(n>0){
     if((src[0] & EXP_FF) != EXP_FF) return src ;  // found a "finite" value
     src++ ;
@@ -169,7 +168,7 @@ uint32_t mask32_InfNan_AVX2(void * restrict s, void * restrict d, uint32_t * res
   __m256i tag_infm   = _mm256_set1_epi32(3) ;               // -Inf
   __m256i not_finite = _mm256_set1_epi32(EXP_FF) ;          // +Inf or -Inf or NaN
   __m256i zero       = _mm256_xor_si256(vs_07, vs_07) ;
-  __m256i vf0, vf1, pat, ve0, ve1, vm0, vm1, mant0, is_nf, is_nan ;
+  __m256i vf0, vf1, pat, vm0, vm1, mant0, is_nf, is_nan ;
   if((pattern & EXP_FF) == EXP_FF){ uint32_t *p = first_finite_float(s, n) ; pattern = *p ; }
   while(n > 15){
     vf0 = _mm256_lddqu_si256((__m256i const *)(f  )) ;                              // get 8 values
@@ -266,7 +265,7 @@ uint32_t mask32_NF_AVX2(void * restrict s, void * restrict d, uint32_t * restric
   __m256i vs_03      = _mm256_lddqu_si256((__m256i const *)(dtab+24)) ;
   __m256i not_finite = _mm256_set1_epi32(EXP_FF) ;          // +Inf or -Inf or NaN
   __m256i zero       = _mm256_xor_si256(vs_00, vs_00) ;
-  __m256i vf0, vf1, vf2, vf3, pat, ve0, ve1, vm0, vm1, vm2, vm3, is_nf ;
+  __m256i vf0, vf1, vf2, vf3, pat, vm0, vm1, vm2, vm3, is_nf ;
   if((pattern & EXP_FF) == EXP_FF){ uint32_t *p = first_finite_float(s, n) ; pattern = *p ; }
   while(n > 31){
     if((f[8] & EXP_FF) != EXP_FF) pattern = f[16] ;
@@ -384,6 +383,22 @@ uint32_t mask32_NF(void * restrict s, void * restrict d, uint32_t * restrict mas
 
 #endif
 
+// mask bit set to 1 where (s[i] & mpat) == (pat & mpat)
+// similar to mask32_NF
+// using (pat & mpat) instead of EXP_FF and (s[i] & mpat) instead of (s[i] & EXP_FF) for comparison
+// (pat & mpat) done once and broadcast, one more vector register needed for mpat
+// masked pattern search, replacement of hits using rep
+uint32_t mask32_M1_C(void * restrict s, void * restrict d, uint32_t * restrict mask, uint32_t pat, uint32_t mpat, uint32_t rep, int n){
+  (void) (s) ;
+  (void) (d) ;
+  (void) (mask) ;
+  (void) (pat) ;
+  (void) (mpat) ;
+  (void) (rep) ;
+  (void) (n) ;
+  return 0 ;
+}
+
 // ======================= restore special values using mask =======================
 #include <stdio.h>
 // replace values from s[] with values from v[], according to mask[], store into d[]
@@ -461,7 +476,7 @@ void restore_M1(void * restrict s_, void * restrict d_, uint32_t * restrict mask
 }
 
 //                        Quiet NaN      +Infinity      -Infinity
-static uint32_t nf[] = { (0x7FC << 20), (0x7F8 << 20), (0xFF8 << 20) } ;
+static uint32_t nf[] = { (0x7FCu << 20), (0x7F8u << 20), (0xFF8u << 20) } ;
 
 // replace "not finite" values from s[] with "Quiet" NaN, according to mask[], store into d[]
 // s    [IN] : source array (float)
