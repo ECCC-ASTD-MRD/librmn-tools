@@ -808,31 +808,33 @@ int32_t rle2_encode(void * restrict mask_, int32_t n, bitstream * restrict strea
 #if defined(NEW_STYLE)
   n = n + n ;                                       // number of bits to encode (2 x number of bit pairs)
   while(n > 0){
-    uint32_t mask0 = mask[0] ; mask++ ;
+    uint32_t mask0 = mask[0] ;
+    uint32_t tok = mask0 ^ tf ;                     // transform sequence of rep into sequence of 0b00
     int32_t valid = (n > 32) ? 32 : n ;             // number of valid bits in mask0 (even number)
+    mask++ ;
     while(valid > 0){
       uint32_t bitpair = (mask0 & 3) ;              // next bit pair
+      // count trailing zeroes, force to even value, repeat count will be half of result
+      int32_t reps = ( (tok == 0) ? 32 : __builtin_ctz(tok) & (~1) ) ;
       if(bitpair == rrep){                          // bit pair that can be repeated
-        uint32_t tok = mask0 ^ tf ;                 // transform sequence of rep into sequence of 0b00
-        // count trailing zeroes, force to even value, repeat count will be half of result
-        uint32_t reps = ( (tok == 0) ? valid : __builtin_ctz(tok) & (~1) ) ;    // cannot exceed valid
-        mask0 >>= reps ;                            // eliminate processed bits from mask
-        valid -= reps ;                             // update valid bits count
+        reps = (reps > valid) ? valid : reps ;      // reps cannot exceed valid
         count += (reps >> 1) ;                      // update repeat count
 
       }else{                                        // bit pair that cannot be repeated
-        if(count > 0){                              // write rrep and repeat count into stream
+        if(count != 0){                             // write rrep and repeat count into stream
           STREAM_PUT_NBITS(*stream, rrep, 2) ;
           putbits += 2 ;                            // update output bit counter
           uint32_t tbits = emit_count_12(count, stream) ;
           putbits += tbits ;                        // emit repeat count, update output bit counter
-          count = 0 ;                               // reset repeat count to 0
         }
-        mask0 >>= 2 ;
-        valid -= 2 ;
+        count = 0 ;                                 // reset repeat count to 0
+        reps = 2 ;                                  // 2 bits processed from mask0 and tok
         STREAM_PUT_NBITS(*stream, bitpair, 2) ;     // write bit pair into stream
         putbits += 2 ;                              // update output bit counter
       }   // (bitpair == rrep)
+        mask0 >>= reps ;                            // eliminate processed bits from mask0 and tok
+        tok   >>= reps ;
+        valid -= reps ;                             // update valid bits count
     }
     n -= 32 ;                                       // update processed mask bits counter
 #else    // new style
@@ -864,7 +866,7 @@ int32_t rle2_encode(void * restrict mask_, int32_t n, bitstream * restrict strea
     n -= 16 ;                                       // update processed mask bits counter
 #endif    // new style
   }
-  if(count > 0){                                    // in case last token was rrep
+  if(count > 0){                                    // in case last bit pair was rrep
     STREAM_PUT_NBITS(*stream, rrep, 2) ;
     putbits += 2 ;                                  // update output bit counter
     uint32_t tbits = emit_count_12(count, stream) ;
@@ -1088,7 +1090,7 @@ int32_t rle4_decode(uint8_t * restrict mask, int32_t nmax, bitstream * restrict 
   bitstream stream_save = *stream ;          // save stream state
   int32_t count = 0, totbits = 0, nrep, low_nibble = 1 ;
 
-  nmax *= 2 ;                                // covert into nibbles (4 bits)
+  nmax *= 2 ;                                // convert into nibbles (4 bits)
   rle_token code = get_rle4_token(stream) ;  // get first token
   totbits = code.bits ;
   // loop until END marker is detected
@@ -1145,19 +1147,20 @@ int32_t rle2_decode(void * restrict mask_, int32_t npair, bitstream * restrict s
   nmask = nelem ;
   uint64_t t1 = rrep, t2 = t1 | (t1 << 2), t4 = t2 | (t2 << 4), t8 = t4 | (t4 << 8), t16 = t8 | (t8 << 16) ;
   while(maskpairs < nmask){
-    uint32_t token, token1, token2 ;
-    STREAM_GET_NBITS(*stream, token, 2) ;                   // get bit pair
+    uint32_t bpair, token1, token2 ;
+    STREAM_GET_NBITS(*stream, bpair, 2) ;                   // get bit pair
     getbits += 2 ;
 
-    if(token == rrep){                                      // a repeat count will follow the repeatable token
-      STREAM_PEEK_NBITS(*stream, token, 32) ;
-      uint32_t tbits = __builtin_clz(~token) + 1 ;          // number of bits used for encoded repeat count
+    if(bpair == rrep){                                      // a repeat count will follow the repeatable bpair
+      STREAM_PEEK_NBITS(*stream, bpair, 32) ;
+      // count leading ones by complementing and counting leading zeroes, then add 1 to account for 0 following sequence of 1s
+      uint32_t tbits = __builtin_clz(~bpair) + 1 ;          // get number of bits used for encoded repeat count
       STREAM_GET_NBITS(*stream, token1, tbits) ;            // skip preamble bits
       STREAM_GET_NBITS(*stream, token2, tbits) ;            // get encoded repeat count
-      uint32_t offset = ~(0xFFFFFFFF << tbits) ;
+      uint32_t offset = ~(0xFFFFFFFF << tbits) ;            // encoding offset for repeat count of tbits bits
       token2 += offset ;                                    // add offset to get real repeat count
       getbits += (2 * tbits) ;                              // extracted bits
-// if(maskpairs+token2 > nmask) token2 = nmask - maskpairs ;
+//       if(maskpairs+token2 > nmask) token2 = nmask - maskpairs ;
       maskpairs += token2 ;                                 // bump mask bits count (bit pairs)
       while(token2 >15){                                    // insert 16 bit pairs into accumulator (right to left)
         if(valid > 32){ mask[0] = accum ; valid -= 32 ; accum >>= 32 ; mask++ ; }  // room enough for 32 bits
@@ -1165,24 +1168,28 @@ int32_t rle2_decode(void * restrict mask_, int32_t npair, bitstream * restrict s
         token2 -= 16 ;
       }
       if(valid > 32){ mask[0] = accum ; valid -= 32 ; accum >>= 32 ; mask++ ; }    // room enough for 32 bits
-      for(uint32_t i=0 ; i<token2 ; i++){                   // repeat token (up to 15 times, 30 bits max)
+      for(uint32_t i=0 ; i<token2 ; i++){                   // repeat bpair (up to 15 times, 30 bits max)
         accum |= (t1 << valid) ; valid += 2 ;               // insert a single bit pair into accumulator (right to left)
       }
-    }else{                                                  // non repeatable token
-      token64 = token ;                                     // bit pair to insert
+    }else{                                                  // non repeatable bpair
+      token64 = bpair ;                                     // bit pair to insert
       if(valid > 32){ mask[0] = accum ; valid -= 32 ; accum >>= 32 ; mask++ ; }    // room enough for 32 bits
       accum = accum | (token64 << valid) ;                  // insert bit pair into accumulator (right to left)
       valid += 2 ;
       maskpairs++ ;                                         // inserted 2 bits (1 pair)
     }
   }
-  // get and check number of bits used to encode data (stored at end of stream by encoder)
-  uint32_t expected, bitse ;
-  STREAM_GET_BHW(*stream, expected, bitse) ;
-  if(expected != getbits) goto fail ;                       // OOPS ! encoding/decoding mismatch
   // store leftovers
   if(valid > 32){ mask[0] = accum ; valid -= 32 ; accum >>= 32 ; mask++ ; }
   if(valid > 0) mask[0] = accum ;
+  // get and check number of bits used to encode data (stored at end of stream by encoder)
+  uint32_t expected, bitse ;
+  STREAM_GET_BHW(*stream, expected, bitse) ;
+  if(bitse == 0) goto fail ;
+  if(getbits != expected){     // OOPS ! encoding/decoding mismatch
+    fprintf(stderr, "getbits = %d, expected = %u, bitse = %d\n", getbits, expected, bitse) ;
+    goto fail ;
+  }
 // fprintf(stderr, "rle2_decode : maskpairs = %d, npairs = %d, nmask = %d\n", maskpairs, npairs, nmask) ;
   return maskpairs ;
 
@@ -1257,6 +1264,7 @@ DEBUG_STATS(rle_1[tbits]++ ;) // collect statistics
 // get and check number of bits used to encode data (stored at end of stream by encoder)
   int32_t expected, bitse ;
   STREAM_GET_BHW(*stream, expected, bitse) ;
+  if(bitse == 0) goto fail ;
   if(getbits != expected){     // inconsistency detected in decoding
     fprintf(stderr, "getbits = %d, expected = %u, bitse = %d\n", getbits, expected, bitse) ;
     goto fail ;

@@ -257,11 +257,11 @@ int main(int argc, char **argv){
         }
         fprintf(stderr, "test_rle8 (after decode) : %d errors\n", errors) ;
 
-        TIME_LOOP_EZ(100, NINJ, rle8_encode((void *)mask, NINJ, &stream) ; STREAM_REWRITE(stream, 1) ; ) ;
+        TIME_LOOP_EZ(100, NINJ*8, rle8_encode((void *)mask, NINJ, &stream) ; STREAM_REWRITE(stream, 1) ; ) ;
         fprintf(stderr, "rle8_encode : %s\n",timer_msg);
         STREAM_REWIND(stream, 1) ; STREAM_REWRITE(stream, 1) ;
         rle8_encode((void *)mask, NINJ, &stream) ;
-        TIME_LOOP_EZ(100, NINJ, STREAM_REWIND(stream, 1) ; rle8_decode((void *)restored,  sizeof(restored), &stream) ;) ;
+        TIME_LOOP_EZ(100, NINJ*8, STREAM_REWIND(stream, 1) ; rle8_decode((void *)restored,  sizeof(restored), &stream) ;) ;
         fprintf(stderr, "rle8_decode : %s\n",timer_msg);
         fprintf(stderr, "\n") ;
 
@@ -293,11 +293,11 @@ int main(int argc, char **argv){
         }
         fprintf(stderr, "test_rle4 (after decode) : %d errors\n", errors) ;
 
-        TIME_LOOP_EZ(100, NINJ, rle4_encode((void *)mask, NINJ, &stream) ; STREAM_REWRITE(stream, 1) ; ) ;
+        TIME_LOOP_EZ(100, NINJ*4, rle4_encode((void *)mask, NINJ, &stream) ; STREAM_REWRITE(stream, 1) ; ) ;
         fprintf(stderr, "rle4_encode : %s\n",timer_msg);
         STREAM_REWIND(stream, 1) ; STREAM_REWRITE(stream, 1) ;
         rle4_encode((void *)mask, NINJ, &stream) ;
-        TIME_LOOP_EZ(100, NINJ, STREAM_REWIND(stream, 1) ; rle4_decode((void *)restored,  sizeof(restored), &stream) ;) ;
+        TIME_LOOP_EZ(100, NINJ*4, STREAM_REWIND(stream, 1) ; rle4_decode((void *)restored,  sizeof(restored), &stream) ;) ;
         fprintf(stderr, "rle4_decode : %s\n",timer_msg);
         fprintf(stderr, "\n") ;
 
@@ -338,11 +338,11 @@ int main(int argc, char **argv){
         fprintf(stderr, "test_rle2 (after decode) : %d errors\n", errors) ;
         if(errors > 0) exit(1) ;
 
-        TIME_LOOP_EZ(100, NINJ, rle2_encode(mask2, npts, &stream, 0b00) ; STREAM_REWRITE(stream, 1) ; ) ;
+        TIME_LOOP_EZ(100, NINJ*2, rle2_encode(mask2, npts, &stream, 0b00) ; STREAM_REWRITE(stream, 1) ; ) ;
         fprintf(stderr, "rle2_encode : %s\n",timer_msg);
         STREAM_REWIND(stream, 1) ; STREAM_REWRITE(stream, 1) ;
         rle2_encode(mask2, npts, &stream, 0b00) ;
-        TIME_LOOP_EZ(100, NINJ, STREAM_REWIND(stream, 1) ; rle2_decode((void *)restored2,  sizeof(restored2)*16, &stream) ;) ;
+        TIME_LOOP_EZ(100, NINJ*2, STREAM_REWIND(stream, 1) ; rle2_decode((void *)restored2,  sizeof(restored2)*16, &stream) ;) ;
         fprintf(stderr, "rle2_decode : %s\n",timer_msg);
         fprintf(stderr, "\n") ;
 
